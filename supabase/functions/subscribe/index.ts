@@ -1,7 +1,10 @@
 // Newsletter subscribe endpoint — public, no JWT required.
 // Validates email, inserts into `subscribers` (handling duplicates gracefully),
 // and optionally forwards to Mailchimp when MAILCHIMP_API_KEY + MAILCHIMP_LIST_ID
-// secrets are configured.
+// secrets are configured, and to the Klaviyo Newsletter list when
+// KLAVIYO_PRIVATE_API_KEY is configured (KLAVIYO_LIST_ID overrides the list).
+// No popup and no Klaviyo onsite script: the site's own inline signup is the
+// only capture point.
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.0";
 import { z } from "https://esm.sh/zod@3.23.8";
@@ -58,6 +61,58 @@ async function forwardToMailchimp(email: string): Promise<void> {
   }
 }
 
+// Klaviyo Newsletter list ("Newsletter", double opt-in, triggers Welcome Series).
+const DEFAULT_KLAVIYO_LIST_ID = "W4HPNP";
+const KLAVIYO_REVISION = "2026-10-15";
+
+async function forwardToKlaviyo(email: string, source?: string): Promise<void> {
+  const apiKey = Deno.env.get("KLAVIYO_PRIVATE_API_KEY");
+  if (!apiKey) return;
+  const listId = Deno.env.get("KLAVIYO_LIST_ID") || DEFAULT_KLAVIYO_LIST_ID;
+
+  try {
+    const res = await fetch("https://a.klaviyo.com/api/profile-subscription-bulk-create-jobs", {
+      method: "POST",
+      signal: AbortSignal.timeout(5000),
+      headers: {
+        Authorization: `Klaviyo-API-Key ${apiKey}`,
+        revision: KLAVIYO_REVISION,
+        accept: "application/vnd.api+json",
+        "content-type": "application/vnd.api+json",
+      },
+      body: JSON.stringify({
+        data: {
+          type: "profile-subscription-bulk-create-job",
+          attributes: {
+            custom_source: source ? `colabbmusic.com ${source}` : "colabbmusic.com",
+            profiles: {
+              data: [
+                {
+                  type: "profile",
+                  attributes: {
+                    email,
+                    subscriptions: {
+                      email: { marketing: { consent: "SUBSCRIBED" } },
+                    },
+                  },
+                },
+              ],
+            },
+          },
+          relationships: {
+            list: { data: { type: "list", id: listId } },
+          },
+        },
+      }),
+    });
+    if (!res.ok) {
+      console.warn("[subscribe] klaviyo non-2xx", res.status, await res.text());
+    }
+  } catch (e) {
+    console.warn("[subscribe] klaviyo forwarding failed", (e as Error).message);
+  }
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
   if (req.method !== "POST") return jsonResponse({ error: "method_not_allowed" }, 405);
@@ -103,17 +158,18 @@ Deno.serve(async (req) => {
     ip_hash: ipHash,
   });
 
-  if (error) {
-    // 23505 = unique violation (email already subscribed)
-    if ((error as { code?: string }).code === "23505") {
-      return jsonResponse({ ok: true, alreadySubscribed: true });
-    }
+  const alreadySubscribed = !!error && (error as { code?: string }).code === "23505";
+  if (error && !alreadySubscribed) {
     console.error("[subscribe] insert error", error);
     return jsonResponse({ error: "insert_failed" }, 500);
   }
 
-  // Fire-and-forget ESP forwarding
-  forwardToMailchimp(email).catch((e) => console.warn("[subscribe] mailchimp", e));
+  // ESP forwarding, awaited so it finishes before the function returns.
+  // Klaviyo also runs for repeat signups, so people who subscribed before
+  // Klaviyo was connected still land on the Newsletter list.
+  const forwards: Promise<void>[] = [forwardToKlaviyo(email, source)];
+  if (!alreadySubscribed) forwards.push(forwardToMailchimp(email));
+  await Promise.allSettled(forwards);
 
-  return jsonResponse({ ok: true, alreadySubscribed: false });
+  return jsonResponse({ ok: true, alreadySubscribed });
 });
