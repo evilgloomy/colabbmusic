@@ -77,6 +77,8 @@ const ProductDetailPage = () => {
         title: product.title,
         price: product.priceRange.minVariantPrice.amount,
         currency: product.priceRange.minVariantPrice.currencyCode,
+        url: `https://www.colabbmusic.com/product/${product.handle}`,
+        imageUrl: product.images?.edges?.[0]?.node?.url,
       });
     }
   }, [product]);

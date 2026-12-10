@@ -4,7 +4,8 @@ import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
-import { supabase } from "@/integrations/supabase/client";
+import { subscribeToKlaviyoNewsletter } from "@/lib/klaviyo";
+import { trackNewsletterSignup } from "@/lib/analytics";
 
 interface EmailSignupProps {
   source: string;
@@ -35,20 +36,10 @@ export const EmailSignup = ({
 
     setSubmitting(true);
     try {
-      const { data, error } = await supabase.functions.invoke("subscribe", {
-        body: { email: trimmed, source, locale: i18n.language },
-      });
-
-      if (error) throw error;
-
-      if (data?.alreadySubscribed) {
-        toast.success(t("newsletter.alreadySubscribed"));
-      } else if (data?.ok) {
-        toast.success(t("newsletter.success"));
-        setEmail("");
-      } else {
-        throw new Error("unexpected response");
-      }
+      await subscribeToKlaviyoNewsletter(trimmed, { source, locale: i18n.language });
+      trackNewsletterSignup(source);
+      toast.success(t("newsletter.success"));
+      setEmail("");
     } catch (err) {
       console.error("[EmailSignup] submit failed", err);
       toast.error(t("newsletter.errorGeneric"));

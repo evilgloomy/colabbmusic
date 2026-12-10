@@ -1,3 +1,5 @@
+import { initKlaviyoOnsite, trackKlaviyo } from "./klaviyo";
+
 /**
  * Centralized analytics module wrapping Facebook Pixel and Google Analytics 4.
  *
@@ -91,6 +93,9 @@ export function initAnalytics() {
     injectGA4(gaId.trim());
   }
   injectFBPixel();
+  // Klaviyo onsite tracking (Active on Site, Viewed Product). Signup forms
+  // are suppressed inside initKlaviyoOnsite, so no popup appears.
+  initKlaviyoOnsite();
 }
 
 /* ---------- helpers (no-op until init) ---------- */
@@ -110,6 +115,8 @@ export function trackViewContent(product: {
   price: string;
   currency: string;
   category?: string;
+  url?: string;
+  imageUrl?: string;
 }) {
   fbq("track", "ViewContent", {
     content_ids: [product.id],
@@ -129,6 +136,14 @@ export function trackViewContent(product: {
         price: parseFloat(product.price),
       },
     ],
+  });
+
+  trackKlaviyo("Viewed Product", {
+    ProductName: product.title,
+    ProductID: product.id,
+    Price: parseFloat(product.price),
+    ...(product.url ? { URL: product.url } : {}),
+    ...(product.imageUrl ? { ImageURL: product.imageUrl } : {}),
   });
 }
 
@@ -162,6 +177,15 @@ export function trackAddToCart(params: {
       },
     ],
   });
+
+  trackKlaviyo("Added to Cart", {
+    ProductName: params.title,
+    ProductID: params.id,
+    VariantName: params.variantTitle,
+    Price: parseFloat(params.price),
+    Quantity: params.quantity,
+    $value: parseFloat(params.price) * params.quantity,
+  });
 }
 
 /* ---------- Initiate Checkout ---------- */
@@ -185,6 +209,17 @@ export function trackInitiateCheckout(params: {
       item_name: i.title,
       price: parseFloat(i.price),
       quantity: i.quantity,
+    })),
+  });
+
+  trackKlaviyo("Checkout Started", {
+    $value: params.totalValue,
+    ItemNames: params.items.map((i) => i.title),
+    Items: params.items.map((i) => ({
+      ProductID: i.id,
+      ProductName: i.title,
+      Price: parseFloat(i.price),
+      Quantity: i.quantity,
     })),
   });
 }
